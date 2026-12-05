@@ -1,0 +1,480 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using BepInEx;
+using R2API;
+using R2API.ContentManagement;
+using R2API.Networking;
+using R2API.Networking.Interfaces;
+using EntityStates;
+using RoR2;
+using RoR2.Skills;
+using UnityEngine;
+using UnityEngine.AddressableAssets;
+using UnityEngine.Networking;
+
+namespace RiftwalkerMod
+{
+    [BepInPlugin("com.ronecfrost.riftwalker", "Riftwalker", "0.1.0")]
+    [BepInDependency(PrefabAPI.PluginGUID)]
+    [BepInDependency(R2APIContentManager.PluginGUID)]
+    [BepInDependency(LanguageAPI.PluginGUID)]
+    [BepInDependency(NetworkingAPI.PluginGUID)]
+    public sealed class Plugin : BaseUnityPlugin
+    {
+        internal static GameObject BodyPrefab;
+        internal static GameObject ImpactEffect;
+        private void Awake()
+        {
+            NetworkingAPI.RegisterMessageType<AnchorSync>();
+            NetworkingAPI.RegisterMessageType<WarpSync>();
+            try
+            {
+                BuildSurvivor();
+                Logger.LogInfo("Riftwalker v0.1.0 registered.");
+            }
+            catch (Exception ex) { Logger.LogError(ex); }
+        }
+
+        private static void BuildSurvivor()
+        {
+            var original = Addressables.LoadAssetAsync<GameObject>("RoR2/Base/Merc/MercBody.prefab").WaitForCompletion();
+            var originalDef = Addressables.LoadAssetAsync<SurvivorDef>("RoR2/Base/Merc/Merc.asset").WaitForCompletion();
+            if (!original || !originalDef) throw new InvalidOperationException("Mercenary assets unavailable");
+            BodyPrefab = PrefabAPI.InstantiateClone(original, "RonecRiftwalkerBody", true);
+            var body = BodyPrefab.GetComponent<CharacterBody>();
+            body.baseNameToken = "RIFTWALKER_NAME";
+            body.subtitleNameToken = "RIFTWALKER_SUBTITLE";
+            body.baseMaxHealth = 110f; body.levelMaxHealth = 33f;
+            body.baseRegen = 1f; body.levelRegen = .2f;
+            body.baseDamage = 12f; body.levelDamage = 2.4f;
+            body.baseMoveSpeed = 7f; body.baseArmor = 0f;
+            body.baseAttackSpeed = 1f; body.baseCrit = 1f;
+            body.baseJumpCount = 1;
+            BodyPrefab.AddComponent<AnchorController>();
+
+            LanguageAPI.Add("RIFTWALKER_NAME", "Riftwalker");
+            LanguageAPI.Add("RIFTWALKER_SUBTITLE", "The Spatial Assassin");
+            LanguageAPI.Add("RIFTWALKER_DESC", "Manipulate space to cut enemies at close to medium range. Throw shurikens to establish warp anchors, then use them to reposition or tear enemies apart.");
+            LanguageAPI.Add("RIFTWALKER_OUTRO", "..and so he left, space itself yielding.");
+            LanguageAPI.Add("RIFTWALKER_PASSIVE", "Warp Sight");
+            LanguageAPI.Add("RIFTWALKER_PASSIVE_DESC", "See your own shuriken anchors through terrain. Aim at an anchor to select it.");
+            var locator = BodyPrefab.GetComponent<SkillLocator>();
+            locator.passiveSkill.enabled = true;
+            locator.passiveSkill.skillNameToken = "RIFTWALKER_PASSIVE";
+            locator.passiveSkill.skillDescriptionToken = "RIFTWALKER_PASSIVE_DESC";
+            AddSkill(locator.primary, typeof(SlashState), "PRIMARY", "Rift Slash", "Agile. Cut space at your aim point for 150% damage within 20m.", 1, 0f, false, "Weapon");
+            AddSkill(locator.secondary, typeof(ThrowState), "SECONDARY", "Warp Shuriken", "Agile. Throw an anchor for 250% damage. Holds four charges. Older anchors are replaced at capacity.", 4, 4f, false, "Weapon");
+            AddSkill(locator.utility, typeof(StepState), "UTILITY", "Rift Step", "Agile. Warp 15m toward your aim, or consume a selected anchor to warp to it. Strike attached enemies for 400% damage. Separate 4s and 0.5s cooldowns.", 1, 4f, true, "Body", true);
+            AddSkill(locator.special, typeof(BlindState), "SPECIAL", "Blind Warp", "Rupture all embedded enemy anchors for 800% damage each. Terrain anchors are preserved.", 1, 16f, true, "Weapon");
+
+            var survivor = Instantiate(originalDef);
+            survivor.name = "RonecRiftwalkerSurvivor";
+            survivor.cachedName = "RonecRiftwalker";
+            survivor.bodyPrefab = BodyPrefab;
+            survivor.displayNameToken = "RIFTWALKER_NAME";
+            survivor.descriptionToken = "RIFTWALKER_DESC";
+            survivor.outroFlavorToken = "RIFTWALKER_OUTRO";
+            survivor.unlockableDef = null;
+            ContentAddition.AddBody(BodyPrefab);
+            ContentAddition.AddSurvivorDef(survivor);
+
+            // Use a stock impact effect if available. The prototype requires no asset bundle.
+            try { ImpactEffect = Addressables.LoadAssetAsync<GameObject>("RoR2/Base/Commando/OmniImpactVFX.prefab").WaitForCompletion(); }
+            catch { ImpactEffect = null; }
+        }
+
+        private static void AddSkill(GenericSkill slot, Type state, string key, string title, string desc, int stock, float cooldown, bool press, string machine, bool manual = false)
+        {
+            ContentAddition.AddEntityState(state, out _);
+            string token = "RIFTWALKER_" + key;
+            LanguageAPI.Add(token, title);
+            LanguageAPI.Add(token + "_DESC", desc);
+            var def = ScriptableObject.CreateInstance<SkillDef>();
+            def.name = token; def.skillName = token; def.skillNameToken = token;
+            def.skillDescriptionToken = token + "_DESC";
+            def.icon = slot.skillFamily.variants[0].skillDef.icon;
+            def.activationState = new SerializableEntityStateType(state);
+            def.activationStateMachineName = machine;
+            def.baseMaxStock = stock; def.baseRechargeInterval = cooldown;
+            def.beginSkillCooldownOnSkillEnd = false;
+            def.cancelSprintingOnActivation = false; def.canceledFromSprinting = false;
+            def.fullRestockOnAssign = true; def.isCombatSkill = true;
+            def.mustKeyPress = press; def.rechargeStock = 1;
+            def.requiredStock = manual ? 0 : 1; def.stockToConsume = manual ? 0 : 1;
+            def.interruptPriority = InterruptPriority.Skill;
+            ContentAddition.AddSkillDef(def);
+            var family = ScriptableObject.CreateInstance<SkillFamily>();
+            family.name = token + "_FAMILY";
+            family.variants = new[] { new SkillFamily.Variant { skillDef = def } };
+            ContentAddition.AddSkillFamily(family);
+            typeof(GenericSkill).GetField("_skillFamily", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public).SetValue(slot, family);
+        }
+    }
+
+    public abstract class RiftState : BaseSkillState
+    {
+        protected AnchorController Controller => GetComponent<AnchorController>();
+        protected abstract float Duration { get; }
+        public override void FixedUpdate()
+        {
+            base.FixedUpdate();
+            if (isAuthority && fixedAge >= Duration) outer.SetNextStateToMain();
+        }
+        public override InterruptPriority GetMinimumInterruptPriority() => InterruptPriority.PrioritySkill;
+    }
+
+    public sealed class SlashState : RiftState
+    {
+        protected override float Duration => .4f / Mathf.Max(.1f, attackSpeedStat);
+        public override void OnEnter()
+        {
+            base.OnEnter();
+            if (NetworkServer.active && Controller) Controller.Slash(GetAimRay());
+        }
+    }
+    public sealed class ThrowState : RiftState
+    {
+        protected override float Duration => .25f / Mathf.Max(.1f, attackSpeedStat);
+        public override void OnEnter()
+        {
+            base.OnEnter();
+            if (NetworkServer.active && Controller) Controller.Throw(GetAimRay());
+        }
+    }
+    public sealed class StepState : RiftState
+    {
+        protected override float Duration => .10f;
+        public override void OnEnter()
+        {
+            base.OnEnter();
+            if (NetworkServer.active && Controller) Controller.Step(GetAimRay());
+        }
+    }
+    public sealed class BlindState : RiftState
+    {
+        protected override float Duration => .35f / Mathf.Max(.1f, attackSpeedStat);
+        public override void OnEnter()
+        {
+            base.OnEnter();
+            if (NetworkServer.active && Controller) Controller.Blind();
+        }
+    }
+
+    public sealed class AnchorController : MonoBehaviour
+    {
+        internal sealed class Anchor
+        {
+            public Vector3 Position, Direction, Normal = Vector3.up, Offset;
+            public CharacterBody Target;
+            public float Distance;
+            public bool Flying;
+        }
+        private readonly List<Anchor> anchors = new List<Anchor>();
+        private CharacterBody body;
+        private NetworkIdentity identity;
+        private float stepTimer, anchorTimer, syncTimer;
+        private int stepCharges = 1;
+        private Vector3[] remotePositions = Array.Empty<Vector3>();
+        private bool[] remoteFlying = Array.Empty<bool>();
+        private float remoteStep, remoteAnchor;
+        private int remoteCharges;
+        private static int WorldMask => LayerIndex.world.mask;
+        private static int HitMask => LayerIndex.world.mask | LayerIndex.entityPrecise.mask;
+        private int Capacity => Mathf.Max(1, body.skillLocator.secondary.maxStock);
+        private void Awake()
+        {
+            body = GetComponent<CharacterBody>();
+            identity = GetComponent<NetworkIdentity>();
+        }
+
+        private bool Enemy(CharacterBody other)
+        {
+            return other && other != body && other.healthComponent && other.healthComponent.alive && other.teamComponent && body.teamComponent &&
+                other.teamComponent.teamIndex != body.teamComponent.teamIndex;
+        }
+
+        private bool Trace(Vector3 origin, Vector3 direction, float distance, out RaycastHit hit, out CharacterBody target)
+        {
+            var hits = Physics.RaycastAll(origin, direction, distance, HitMask, QueryTriggerInteraction.Collide);
+            Array.Sort(hits, (a,b) => a.distance.CompareTo(b.distance));
+            foreach (var h in hits)
+            {
+                var hb = h.collider.GetComponent<HurtBox>();
+                if (hb && hb.healthComponent)
+                {
+                    var candidate = hb.healthComponent.body;
+                    if (Enemy(candidate)) { hit = h; target = candidate; return true; }
+                    continue;
+                }
+                if (h.collider.gameObject.layer == LayerIndex.world.intVal)
+                { hit = h; target = null; return true; }
+            }
+            hit = default; target = null; return false;
+        }
+
+        private void Damage(CharacterBody victim, float coefficient, Vector3 pos)
+        {
+            if (!Enemy(victim)) return;
+            var info = new DamageInfo {
+                attacker = gameObject, inflictor = gameObject,
+                damage = body.damage * coefficient, position = pos,
+                crit = Util.CheckRoll(body.crit, body.master), procCoefficient = 1f,
+                force = Vector3.zero, damageColorIndex = DamageColorIndex.Default
+            };
+            victim.healthComponent.TakeDamage(info);
+            GlobalEventManager.instance.OnHitEnemy(info, victim.gameObject);
+            GlobalEventManager.instance.OnHitAll(info, victim.gameObject);
+        }
+
+        private void Impact(Vector3 pos)
+        {
+            if (Plugin.ImpactEffect) EffectManager.SpawnEffect(Plugin.ImpactEffect, new EffectData { origin = pos, scale = 2f }, true);
+        }
+
+        public void Slash(Ray ray)
+        {
+            var pos = ray.GetPoint(20f);
+            if (Trace(ray.origin, ray.direction, 20f, out var hit, out _)) pos = hit.point;
+            var found = new HashSet<HealthComponent>();
+            foreach (var collider in Physics.OverlapSphere(pos, 2f, LayerIndex.entityPrecise.mask, QueryTriggerInteraction.Collide))
+            {
+                var hb = collider.GetComponent<HurtBox>();
+                if (!hb || !hb.healthComponent || !found.Add(hb.healthComponent)) continue;
+                var target = hb.healthComponent.body;
+                if (!Enemy(target)) continue;
+                if (Physics.Linecast(ray.origin, hb.transform.position, WorldMask, QueryTriggerInteraction.Ignore)) continue;
+                Damage(target, 1.5f, hb.transform.position);
+            }
+            Impact(pos);
+        }
+
+        public void Throw(Ray ray)
+        {
+            while (anchors.Count >= Capacity) anchors.RemoveAt(0);
+            anchors.Add(new Anchor { Position = ray.origin, Direction = ray.direction.normalized, Flying = true });
+            Sync();
+        }
+
+        private void FixedUpdate()
+        {
+            if (!NetworkServer.active || !body || !body.healthComponent || !body.healthComponent.alive) return;
+            float dt = Time.fixedDeltaTime;
+            anchorTimer = Mathf.Max(0, anchorTimer - dt);
+            int maxCharges = Mathf.Max(1, body.skillLocator.utility.maxStock);
+            stepCharges = Mathf.Min(stepCharges, maxCharges);
+            if (stepCharges < maxCharges)
+            {
+                stepTimer -= dt;
+                if (stepTimer <= 0) { stepCharges++; stepTimer = stepCharges < maxCharges ? Mathf.Max(.05f, body.skillLocator.utility.finalRechargeInterval) : 0; }
+            }
+            while (anchors.Count > Capacity) anchors.RemoveAt(0);
+            for (int i = anchors.Count - 1; i >= 0; --i)
+            {
+                var a = anchors[i];
+                if (a.Flying)
+                {
+                    float step = Mathf.Min(120f * dt, 150f - a.Distance);
+                    if (Trace(a.Position, a.Direction, step, out var hit, out var target))
+                    {
+                        a.Position = hit.point; a.Normal = hit.normal; a.Flying = false;
+                        if (target)
+                        {
+                            a.Target = target; a.Offset = a.Position - target.corePosition;
+                            Damage(target, 2.5f, a.Position);
+                        }
+                        Impact(a.Position);
+                    }
+                    else
+                    {
+                        a.Position += a.Direction * step; a.Distance += step;
+                        if (a.Distance >= 149.99f) { anchors.RemoveAt(i); continue; }
+                    }
+                }
+                else if (a.Target)
+                {
+                    a.Position = a.Target.corePosition + a.Offset;
+                    if (!Enemy(a.Target)) Drop(a);
+                }
+            }
+            syncTimer -= dt;
+            if (syncTimer <= 0) { syncTimer = .10f; Sync(); }
+        }
+
+        private void Drop(Anchor a)
+        {
+            a.Target = null;
+            if (Physics.Raycast(a.Position, Vector3.down, out var ground, 300f, WorldMask, QueryTriggerInteraction.Ignore))
+            { a.Position = ground.point; a.Normal = ground.normal; }
+            else { a.Normal = Vector3.up; }
+        }
+
+        private static int Select(Ray ray, Vector3[] positions, bool[] flying)
+        {
+            int index = -1; float best = Mathf.Cos(5f * Mathf.Deg2Rad); float distance = float.MaxValue;
+            for (int i = 0; i < positions.Length; i++)
+            {
+                if (flying[i]) continue;
+                var delta = positions[i] - ray.origin;
+                float dot = Vector3.Dot(ray.direction.normalized, delta.normalized);
+                if (dot > best || (index >= 0 && Mathf.Approximately(dot,best) && delta.sqrMagnitude < distance))
+                { index = i; best = dot; distance = delta.sqrMagnitude; }
+            }
+            return index;
+        }
+
+        private void Snapshot(out Vector3[] positions, out bool[] flying)
+        {
+            positions = new Vector3[anchors.Count]; flying = new bool[anchors.Count];
+            for (int i = 0; i < anchors.Count; i++) { positions[i] = anchors[i].Position; flying[i] = anchors[i].Flying; }
+        }
+
+        private bool Safe(Vector3 pos)
+        {
+            // Transform position is the feet of the stock Mercenary body.
+            return !Physics.CheckCapsule(pos + Vector3.up * .55f, pos + Vector3.up * 1.65f, .43f, WorldMask, QueryTriggerInteraction.Ignore);
+        }
+
+        public void Step(Ray ray)
+        {
+            Snapshot(out var pos, out var flying);
+            int selected = Select(ray, pos, flying);
+            if (selected >= 0)
+            {
+                if (anchorTimer > 0) return;
+                var a = anchors[selected];
+                Vector3 dest = a.Position + a.Normal.normalized * .65f;
+                if (Enemy(a.Target))
+                {
+                    var dir = body.corePosition - a.Target.corePosition;
+                    dir.y = 0; if (dir.sqrMagnitude < .01f) dir = -ray.direction;
+                    dest = a.Target.footPosition + dir.normalized * (a.Target.radius + body.radius + .4f);
+                }
+                if (!Safe(dest))
+                {
+                    bool found = false;
+                    for (int i=1;i<=6;i++) { var candidate = dest + Vector3.up * (i*.5f); if (Safe(candidate)) { dest = candidate; found = true; break; } }
+                    if (!found) return;
+                }
+                anchors.RemoveAt(selected); anchorTimer = .5f;
+                if (Enemy(a.Target)) Damage(a.Target,4f,a.Position);
+                Warp(dest);
+            }
+            else
+            {
+                if (stepCharges <= 0) return;
+                var origin = body.footPosition;
+                float range = 15f * Mathf.Max(.1f, body.moveSpeed / 7f);
+                if (Physics.SphereCast(origin + Vector3.up, .45f, ray.direction, out var wall, range, WorldMask, QueryTriggerInteraction.Ignore)) range = Mathf.Max(0, wall.distance - .25f);
+                var dest = origin + ray.direction * range;
+                while (range > .25f && !Safe(dest)) { range -= .5f; dest = origin + ray.direction * range; }
+                if (range <= .25f || !Safe(dest)) return;
+                if (stepCharges == body.skillLocator.utility.maxStock) stepTimer = Mathf.Max(.05f, body.skillLocator.utility.finalRechargeInterval);
+                stepCharges--; Warp(dest);
+            }
+            Sync();
+        }
+
+        private void Warp(Vector3 dest)
+        {
+            body.AddTimedBuff(RoR2Content.Buffs.HiddenInvincibility, .3f);
+            Impact(body.corePosition);
+            TeleportHelper.TeleportBody(body, dest);
+            if (body.characterMotor) body.characterMotor.velocity = Vector3.zero;
+            new WarpSync(identity.netId, dest).Send(NetworkDestination.Clients);
+            Impact(dest + Vector3.up);
+        }
+
+        public void Blind()
+        {
+            var consumed = new List<Anchor>();
+            foreach (var a in anchors) if (!a.Flying && Enemy(a.Target)) consumed.Add(a);
+            // Remove the entire set before applying hits, even if the first one kills the target.
+            foreach (var a in consumed) anchors.Remove(a);
+            foreach (var a in consumed)
+            {
+                Impact(a.Position);
+                Damage(a.Target,8f,a.Position);
+            }
+            Sync();
+        }
+
+        private void Sync()
+        {
+            Snapshot(out var positions, out var flying);
+            Receive(positions, flying, stepTimer, anchorTimer, stepCharges);
+            if (identity) new AnchorSync(identity.netId, positions, flying, stepTimer, anchorTimer, stepCharges).Send(NetworkDestination.Clients);
+        }
+
+        internal void Receive(Vector3[] positions, bool[] flying, float step, float anchor, int charges)
+        { remotePositions = positions; remoteFlying = flying; remoteStep = Mathf.Max(0,step); remoteAnchor = anchor; remoteCharges = charges; }
+
+        private void OnGUI()
+        {
+            if (!body || !body.hasEffectiveAuthority || !body.isPlayerControlled || !body.inputBank || !body.healthComponent || !body.healthComponent.alive) return;
+            var cam = Camera.main;
+            if (!cam) return;
+            var ray = new Ray(body.inputBank.aimOrigin, body.inputBank.aimDirection);
+            int selected = Select(ray, remotePositions, remoteFlying);
+            var previous = GUI.color;
+            for (int i = 0; i < remotePositions.Length; i++)
+            {
+                var p = cam.WorldToScreenPoint(remotePositions[i]);
+                if (p.z <= 0) continue;
+                float size = i == selected ? 16 : (remoteFlying[i] ? 4 : 8);
+                GUI.color = i == selected ? Color.white : new Color(.7f,.4f,1f,.95f);
+                GUI.DrawTexture(new Rect(p.x-size/2, Screen.height-p.y-size/2,size,size), Texture2D.whiteTexture);
+            }
+            GUI.color = Color.white;
+            GUI.Label(new Rect(Screen.width/2f-170,Screen.height-160,340,25), $"Warp anchors: {remotePositions.Length}/{Capacity} | Step: {remoteCharges} ({remoteStep:0.0}s)");
+            if (selected >= 0) GUI.Label(new Rect(Screen.width/2f-60,Screen.height/2f+25,200,25), remoteAnchor > 0 ? "Anchor recharging" : "Anchor selected");
+            GUI.color = previous;
+        }
+    }
+
+    public sealed class AnchorSync : INetMessage
+    {
+        private NetworkInstanceId id;
+        private Vector3[] positions;
+        private bool[] flying;
+        private float step, anchor;
+        private int charges;
+        public AnchorSync() { }
+        public AnchorSync(NetworkInstanceId id, Vector3[] p, bool[] f, float s, float a, int c) { this.id=id; positions=p; flying=f; step=s; anchor=a; charges=c; }
+        public void Serialize(NetworkWriter w) {
+            w.Write(id); w.Write(positions.Length);
+            for (int i=0;i<positions.Length;i++) { w.Write(positions[i]); w.Write(flying[i]); }
+            w.Write(step); w.Write(anchor); w.Write(charges);
+        }
+        public void Deserialize(NetworkReader r) {
+            id=r.ReadNetworkId(); int n=r.ReadInt32();
+            if (n<0 || n>4096) throw new InvalidOperationException("Invalid anchor count");
+            positions=new Vector3[n]; flying=new bool[n];
+            for(int i=0;i<n;i++) { positions[i]=r.ReadVector3(); flying[i]=r.ReadBoolean(); }
+            step=r.ReadSingle(); anchor=r.ReadSingle(); charges=r.ReadInt32();
+        }
+        public void OnReceived() {
+            if (NetworkServer.active) return;
+            var obj=Util.FindNetworkObject(id);
+            if (obj && obj.TryGetComponent<AnchorController>(out var controller)) controller.Receive(positions,flying,step,anchor,charges);
+        }
+    }
+    public sealed class WarpSync : INetMessage
+    {
+        private NetworkInstanceId id; private Vector3 dest;
+        public WarpSync() { }
+        public WarpSync(NetworkInstanceId id, Vector3 dest) { this.id=id; this.dest=dest; }
+        public void Serialize(NetworkWriter w) { w.Write(id); w.Write(dest); }
+        public void Deserialize(NetworkReader r) { id=r.ReadNetworkId(); dest=r.ReadVector3(); }
+        public void OnReceived() {
+            if (NetworkServer.active) return;
+            var obj=Util.FindNetworkObject(id);
+            if (!obj) return;
+            var b=obj.GetComponent<CharacterBody>();
+            if (b && b.hasEffectiveAuthority) {
+                TeleportHelper.TeleportBody(b,dest);
+                if (b.characterMotor) b.characterMotor.velocity=Vector3.zero;
+            }
+        }
+    }
+}
