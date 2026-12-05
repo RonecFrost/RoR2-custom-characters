@@ -31,18 +31,18 @@ jobs:
           cp bin/Release/netstandard2.1/Riftwalker.dll package/plugins/Riftwalker/
           cp bin/Release/netstandard2.1/Riftwalker.pdb package/plugins/Riftwalker/
           cat > package/manifest.json <<'EOF'
-          {"name":"Riftwalker","version_number":"0.1.0","website_url":"https://github.com/RonecFrost/RoR2-custom-characters","description":"Experimental spatial assassin survivor with persistent shuriken anchors.","dependencies":["RiskofThunder-R2API_ContentManagement-1.1.0","RiskofThunder-R2API_Prefab-1.1.1","RiskofThunder-R2API_Language-1.1.0","RiskofThunder-R2API_Networking-1.0.4"]}
+          {"name":"Riftwalker","version_number":"0.1.0","website_url":"https://github.com/RonecFrost/RoR2-custom-characters","description":"Experimental spatial assassin survivor with persistent kunai anchors.","dependencies":["RiskofThunder-R2API_ContentManagement-1.1.0","RiskofThunder-R2API_Prefab-1.1.1","RiskofThunder-R2API_Language-1.1.0","RiskofThunder-R2API_Networking-1.0.4"]}
           EOF
           cat > package/README.md <<'EOF'
           # Riftwalker v0.1.0 (experimental)
           Install in a separate Thunderstore profile. All multiplayer participants need the same mod version.
           Mercenary placeholder appearance; reused sword animation and distinct purple skill icons.
-          Primary: 150% slashes at 20m. Secondary: four regenerating shuriken anchors, 250% on impact.
+          Primary: 150% slashes at 20m. Secondary: four regenerating kunai anchors, 250% on impact.
           Utility: 15m step or teleport to a selected anchor (400% on enemy), consuming it.
           Special: 800% per embedded enemy shuriken, preserving terrain anchors.
           Aim at a visible purple anchor marker to select it; it becomes larger and white. Spinning shurikens are also visible in the world.
           The utility's custom cooldown is shown in the anchor HUD rather than the stock icon.
-          Prototype only: no Rift Gate or custom visual death warp.\n          v0.1.2 changes: restore stock Mercenary network state machines and use the original slot machine names, guard icon generation, add lavender armor and neon-purple emissive materials to the Riftwalker body and selection display only, and sort Riftwalker at the end of survivor selection. Retains visible shurikens, custom skill icons, sword animation and remote slash VFX attempts. Debug logs trace registration and ability execution. In-game verification pending.
+          Prototype only: no Rift Gate or custom visual death warp.\n          v0.1.3 changes: prevent held primary from restarting its animation every frame; enforce attack cadence; use Bandit shiv mesh and projectile speed/gravity settings for kunai anchors; select nearest anchor in a wider crosshair cone and highlight crosshair; use Weapon state for all four skills; isolate warp effects and add diagnostics. In-game verification pending.
           EOF
           python3 - <<'PY'
           import json,xml.etree.ElementTree as ET
