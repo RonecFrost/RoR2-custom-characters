@@ -42,7 +42,7 @@ jobs:
           Special: 800% per embedded enemy shuriken, preserving terrain anchors.
           Aim at a visible purple anchor marker to select it; it becomes larger and white. Spinning shurikens are also visible in the world.
           The utility's custom cooldown is shown in the anchor HUD rather than the stock icon.
-          Prototype only: no Rift Gate or custom visual death warp.\n          v0.1.4 changes: native Bandit Serrated Shiv projectile clone with 110 m/s launch speed, stock gravity and collision, addressable knife ghost loading, persistent anchors from impact callbacks, isolated cooldown tracking, and authority-side kinematic teleport positioning. Removed the star-shaped fallback. In-game verification pending.
+          Prototype only: no Rift Gate or custom visual death warp.\n          v0.1.5 changes: fix the runtime FieldAccessException in Warp Kunai and Rift Step by accessing the public Unity Component.transform property instead of the inaccessible CharacterBody cached field; explicitly assign the resolved Bandit knife ghost. Based on the supplied 1.5.1 runtime log. Gameplay verification pending.
           EOF
           python3 - <<'PY'
           import json,xml.etree.ElementTree as ET
