@@ -36,13 +36,13 @@ jobs:
           cat > package/README.md <<'EOF'
           # Riftwalker v0.1.0 (experimental)
           Install in a separate Thunderstore profile. All multiplayer participants need the same mod version.
-          Mercenary placeholder appearance; no custom model or animations yet.
+          Mercenary placeholder appearance; reused sword animation and distinct purple skill icons.
           Primary: 150% slashes at 20m. Secondary: four regenerating shuriken anchors, 250% on impact.
           Utility: 15m step or teleport to a selected anchor (400% on enemy), consuming it.
           Special: 800% per embedded enemy shuriken, preserving terrain anchors.
-          Aim at a visible purple square to select an anchor; it becomes larger and white.
+          Aim at a visible purple anchor marker to select it; it becomes larger and white. Spinning shurikens are also visible in the world.
           The utility's custom cooldown is shown in the anchor HUD rather than the stock icon.
-          Prototype only: no Rift Gate, custom visual death warp, or polished VFX.
+          Prototype only: no Rift Gate or custom visual death warp.\n          v0.1.1 changes: independent state machines for shuriken, step and special; player-camera anchor indicators; visible spinning shurikens; custom ability icons; Mercenary sword animation and remote slash VFX; attack timing based on Mercenary. Debug logs report launches, impacts, teleports and Blind Warp.
           EOF
           python3 - <<'PY'
           import json,xml.etree.ElementTree as ET
