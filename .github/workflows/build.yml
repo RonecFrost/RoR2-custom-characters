@@ -42,7 +42,7 @@ jobs:
           Special: 800% per embedded enemy shuriken, preserving terrain anchors.
           Aim at a visible purple anchor marker to select it; it becomes larger and white. Spinning shurikens are also visible in the world.
           The utility's custom cooldown is shown in the anchor HUD rather than the stock icon.
-          Prototype only: no Rift Gate or custom visual death warp.\n          v0.1.1 changes: independent state machines for shuriken, step and special; player-camera anchor indicators; visible spinning shurikens; custom ability icons; Mercenary sword animation and remote slash VFX; attack timing based on Mercenary. Debug logs report launches, impacts, teleports and Blind Warp.
+          Prototype only: no Rift Gate or custom visual death warp.\n          v0.1.2 changes: restore stock Mercenary network state machines and use the original slot machine names, guard icon generation, add lavender armor and neon-purple emissive materials to the Riftwalker body and selection display only, and sort Riftwalker at the end of survivor selection. Retains visible shurikens, custom skill icons, sword animation and remote slash VFX attempts. Debug logs trace registration and ability execution. In-game verification pending.
           EOF
           python3 - <<'PY'
           import json,xml.etree.ElementTree as ET
