@@ -224,6 +224,7 @@ namespace RiftwalkerMod
         {
             base.OnEnter();
             if (NetworkServer.active && Controller) Controller.Throw(GetAimRay());
+            else if (NetworkServer.active) Plugin.Log.LogWarning("Warp Kunai: controller missing");
 
         }
     }
@@ -234,6 +235,7 @@ namespace RiftwalkerMod
         {
             base.OnEnter();
             if (NetworkServer.active && Controller) Controller.Step(GetAimRay());
+            else if (NetworkServer.active) Plugin.Log.LogWarning("Rift Step: controller missing");
         }
     }
     public sealed class BlindState : RiftState
@@ -243,6 +245,7 @@ namespace RiftwalkerMod
         {
             base.OnEnter();
             if (NetworkServer.active && Controller) Controller.Blind();
+            else if (NetworkServer.active) Plugin.Log.LogWarning("Blind Warp: controller missing");
         }
     }
 
@@ -259,7 +262,7 @@ namespace RiftwalkerMod
         private CharacterBody body;
         private NetworkIdentity identity;
         private float stepTimer, anchorTimer, syncTimer, nextSlash;
-        private bool tickWarned;
+        private bool tickWarned, firstTick, syncWarned;
         private int stepCharges = 1;
         private int swingIndex;
         private readonly List<GameObject> visuals = new List<GameObject>();
@@ -360,6 +363,7 @@ namespace RiftwalkerMod
         private void FixedUpdate()
         {
             if (!NetworkServer.active || !body || !body.healthComponent || !body.healthComponent.alive) return;
+            if (!firstTick) { firstTick = true; Plugin.Log.LogInfo("Riftwalker server simulation running"); }
             try { TickAnchors(); }
             catch (Exception e) { if (!tickWarned) { tickWarned = true; Plugin.Log.LogError("Riftwalker anchor tick: " + e); } }
         }
@@ -465,7 +469,7 @@ namespace RiftwalkerMod
             Plugin.Log.LogInfo("Rift Step activation; selected=" + selected + ", charges=" + stepCharges);
             if (selected >= 0)
             {
-                if (anchorTimer > 0) return;
+                if (anchorTimer > 0) { Plugin.Log.LogInfo("Anchor warp on cooldown"); return; }
                 var a = anchors[selected];
                 Vector3 dest = a.Position + a.Normal.normalized * .65f;
                 if (Enemy(a.Target))
@@ -478,7 +482,7 @@ namespace RiftwalkerMod
                 {
                     bool found = false;
                     for (int i=1;i<=6;i++) { var candidate = dest + Vector3.up * (i*.5f); if (Safe(candidate)) { dest = candidate; found = true; break; } }
-                    if (!found) return;
+                    if (!found) { Plugin.Log.LogInfo("Anchor destination obstructed"); return; }
                 }
                 anchors.RemoveAt(selected); anchorTimer = .5f;
                 if (Enemy(a.Target)) Damage(a.Target,4f,a.Position);
@@ -486,14 +490,14 @@ namespace RiftwalkerMod
             }
             else
             {
-                if (stepCharges <= 0) return;
+                if (stepCharges <= 0) { Plugin.Log.LogInfo("Directional warp on cooldown"); return; }
                 var origin = body.footPosition;
                 if (ray.direction.sqrMagnitude < .01f) ray.direction = body.transform.forward;
                 float range = 15f * Mathf.Max(.1f, body.moveSpeed / 7f);
                 if (Physics.SphereCast(origin + Vector3.up * 1.1f, .3f, ray.direction, out var wall, range, WorldMask, QueryTriggerInteraction.Ignore)) range = Mathf.Max(0, wall.distance - .15f);
                 var dest = origin + ray.direction * range;
                 while (range > .25f && !Safe(dest)) { range -= .5f; dest = origin + ray.direction * range; }
-                if (range <= .25f || !Safe(dest)) return;
+                if (range <= .25f || !Safe(dest)) { Plugin.Log.LogInfo("Directional warp obstructed; range=" + range); return; }
                 if (stepCharges == body.skillLocator.utility.maxStock) stepTimer = Mathf.Max(.05f, body.skillLocator.utility.finalRechargeInterval);
                 stepCharges--; Warp(dest);
             }
@@ -502,8 +506,8 @@ namespace RiftwalkerMod
 
         private void Warp(Vector3 dest)
         {
-            body.AddTimedBuff(RoR2Content.Buffs.HiddenInvincibility, .3f);
             TeleportHelper.TeleportBody(body, dest);
+            try { body.AddTimedBuff(RoR2Content.Buffs.HiddenInvincibility, .3f); } catch (Exception e) { Plugin.Log.LogWarning("Warp invulnerability: " + e.Message); }
             if (body.characterMotor) body.characterMotor.velocity = Vector3.zero;
             if (identity && identity.netId.Value != 0 && NetworkServer.connections.Count > 0) new WarpSync(identity.netId, dest).Send(NetworkDestination.Clients);
             Plugin.Log.LogInfo("Rift Step teleported to " + dest);
@@ -529,7 +533,7 @@ namespace RiftwalkerMod
         {
             Snapshot(out var positions, out var flying);
             Receive(positions, flying, stepTimer, anchorTimer, stepCharges);
-            try { if (identity && identity.netId.Value != 0 && NetworkServer.connections.Count > 0) new AnchorSync(identity.netId, positions, flying, stepTimer, anchorTimer, stepCharges).Send(NetworkDestination.Clients); } catch (Exception e) { if (!tickWarned) { tickWarned=true; Plugin.Log.LogWarning("Anchor network sync: "+e); } }
+            try { if (identity && identity.netId.Value != 0 && NetworkServer.connections.Count > 0) new AnchorSync(identity.netId, positions, flying, stepTimer, anchorTimer, stepCharges).Send(NetworkDestination.Clients); } catch (Exception e) { if (!syncWarned) { syncWarned=true; Plugin.Log.LogWarning("Anchor network sync: "+e); } }
         }
 
         internal void Receive(Vector3[] positions, bool[] flying, float step, float anchor, int charges)
@@ -582,7 +586,7 @@ namespace RiftwalkerMod
                 {
                     float theta = i*Mathf.PI/4f;
                     float radius = i%2==0 ? .45f : .12f;
-                    vertices.Add(new Vector3(Mathf.Cos(theta)*radius,Mathf.Sin(theta)*radius,0));
+                    vertices.Add(new Vector3(Mathf.Cos(theta)*radius*.28f,Mathf.Sin(theta)*radius*.28f,Mathf.Sin(theta)*radius));
                 }
                 for(int i=0;i<8;i++)
                 {
@@ -604,7 +608,8 @@ namespace RiftwalkerMod
 
         private void OnGUI()
         {
-            if (!body || !body.hasEffectiveAuthority || !body.isPlayerControlled || !body.inputBank || !body.healthComponent || !body.healthComponent.alive) return;
+            if (!body || !body.inputBank || !body.healthComponent || !body.healthComponent.alive) return;
+            if (!PlayerCamera() && (!body.hasEffectiveAuthority || !body.isPlayerControlled)) return;
             Camera cam = PlayerCamera();
             if (!cam) cam = Camera.main;
             if (!cam) return;
