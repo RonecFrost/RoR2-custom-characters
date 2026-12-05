@@ -1,0 +1,63 @@
+name: Build Riftwalker
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Restore
+        run: dotnet restore Riftwalker.csproj --source https://api.nuget.org/v3/index.json --source https://nuget.bepinex.dev/v3/index.json
+      - name: Compile
+        run: dotnet build Riftwalker.csproj -c Release --no-restore
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p package/plugins/Riftwalker
+          cp bin/Release/netstandard2.1/Riftwalker.dll package/plugins/Riftwalker/
+          cp bin/Release/netstandard2.1/Riftwalker.pdb package/plugins/Riftwalker/
+          cat > package/manifest.json <<'EOF'
+          {"name":"Riftwalker","version_number":"0.1.0","website_url":"https://github.com/RonecFrost/RoR2-custom-characters","description":"Experimental spatial assassin survivor with persistent shuriken anchors.","dependencies":["RiskofThunder-R2API_ContentManagement-1.1.0","RiskofThunder-R2API_Prefab-1.1.1","RiskofThunder-R2API_Language-1.1.0","RiskofThunder-R2API_Networking-1.0.4"]}
+          EOF
+          cat > package/README.md <<'EOF'
+          # Riftwalker v0.1.0 (experimental)
+          Install in a separate Thunderstore profile. All multiplayer participants need the same mod version.
+          Mercenary placeholder appearance; no custom model or animations yet.
+          Primary: 150% slashes at 20m. Secondary: four regenerating shuriken anchors, 250% on impact.
+          Utility: 15m step or teleport to a selected anchor (400% on enemy), consuming it.
+          Special: 800% per embedded enemy shuriken, preserving terrain anchors.
+          Aim at a visible purple square to select an anchor; it becomes larger and white.
+          The utility's custom cooldown is shown in the anchor HUD rather than the stock icon.
+          Prototype only: no Rift Gate, custom visual death warp, or polished VFX.
+          EOF
+          python3 - <<'PY'
+          import struct,zlib,math
+          def chunk(t,d): return struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)&0xffffffff)
+          n=256
+          rows=[]
+          for y in range(n):
+              row=bytearray([0])
+              for x in range(n):
+                  dx=x-128;dy=y-128
+                  r=math.hypot(dx,dy)
+                  if abs(dx)+abs(dy)<96 and (abs(dx)<16 or abs(dy)<16 or abs(abs(dx)-abs(dy))<8):
+                      color=(198,151,255)
+                  elif abs(r-100)<4: color=(116,66,184)
+                  else: color=(24,17,41)
+                  row.extend(color)
+              rows.append(row)
+          with open('package/icon.png','wb') as f:
+              f.write(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',n,n,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(b''.join(rows)))+chunk(b'IEND',b''))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Riftwalker-0.1.0
+          path: package/
+          if-no-files-found: error
