@@ -17,7 +17,7 @@ using UnityEngine.Networking;
 
 namespace RiftwalkerMod
 {
-    [BepInPlugin("com.ronecfrost.riftwalker", "Riftwalker", "0.1.4")]
+    [BepInPlugin("com.ronecfrost.riftwalker", "Riftwalker", "0.1.5")]
     [BepInDependency(PrefabAPI.PluginGUID)]
     [BepInDependency(R2APIContentManager.PluginGUID)]
     [BepInDependency(LanguageAPI.PluginGUID)]
@@ -45,7 +45,7 @@ namespace RiftwalkerMod
             try
             {
                 BuildSurvivor();
-                Logger.LogInfo("Riftwalker v0.1.4 registered.");
+                Logger.LogInfo("Riftwalker v0.1.5 registered.");
             }
             catch (Exception ex) { Logger.LogError(ex); }
         }
@@ -123,6 +123,8 @@ namespace RiftwalkerMod
                         KnifeGhost = pc.ghostPrefabAddress.LoadAssetAsync().WaitForCompletion();
                 }
                 KnifeProjectile = PrefabAPI.InstantiateClone(knife, "RiftwalkerNativeKunaiProjectile", true);
+                var cloneController = KnifeProjectile.GetComponent<ProjectileController>();
+                if (cloneController && KnifeGhost) cloneController.ghostPrefab = KnifeGhost;
                 foreach (var component in KnifeProjectile.GetComponents<MonoBehaviour>())
                 {
                     if (component is IProjectileImpactBehavior) UnityEngine.Object.DestroyImmediate(component);
@@ -358,20 +360,21 @@ namespace RiftwalkerMod
                 if (!hb || !hb.healthComponent || !found.Add(hb.healthComponent)) continue;
                 var target = hb.healthComponent.body;
                 if (!Enemy(target)) continue;
-                if (Physics.Linecast(ray.origin, hb.transform.position, WorldMask, QueryTriggerInteraction.Ignore)) continue;
-                Damage(target, 1.5f, hb.transform.position);
+                if (Physics.Linecast(ray.origin, h((Component)b).transform.position, WorldMask, QueryTriggerInteraction.Ignore)) continue;
+                Damage(target, 1.5f, h((Component)b).transform.position);
             }
             try { if (Plugin.SlashEffect) EffectManager.SpawnEffect(Plugin.SlashEffect, new EffectData { origin = pos, rotation = Util.QuaternionSafeLookRotation(ray.direction), scale = 1.5f }, true); else Impact(pos); } catch (Exception e) { Plugin.Log.LogWarning("Slash VFX: " + e.Message); }
         }
 
         public void Throw(Ray ray)
         {
+            Plugin.Log.LogInfo("Warp Kunai activation reached");
             if (!Plugin.KnifeProjectile)
             {
                 Plugin.Log.LogError("Warp Kunai unavailable: native projectile registration failed");
                 return;
             }
-            Vector3 direction = ray.direction.sqrMagnitude > .01f ? ray.direction.normalized : body.transform.forward;
+            Vector3 direction = ray.direction.sqrMagnitude > .01f ? ray.direction.normalized : ((Component)body).transform.forward;
             ProjectileManager.instance.FireProjectile(new FireProjectileInfo
             {
                 projectilePrefab = Plugin.KnifeProjectile,
@@ -509,6 +512,7 @@ namespace RiftwalkerMod
 
         public void Step(Ray ray)
         {
+            Plugin.Log.LogInfo("Rift Step activation reached");
             UpdateCooldowns();
             Snapshot(out var pos, out var flying);
             int selected = Select(SelectionRay(ray), pos, flying);
@@ -538,7 +542,7 @@ namespace RiftwalkerMod
             {
                 if (stepCharges <= 0) { Plugin.Log.LogInfo("Directional warp on cooldown"); return; }
                 var origin = body.footPosition;
-                if (ray.direction.sqrMagnitude < .01f) ray.direction = body.transform.forward;
+                if (ray.direction.sqrMagnitude < .01f) ray.direction = ((Component)body).transform.forward;
                 float range = 15f * Mathf.Max(.1f, body.moveSpeed / 7f);
                 if (Physics.SphereCast(origin + Vector3.up * 1.1f, .3f, ray.direction, out var wall, range, WorldMask, QueryTriggerInteraction.Ignore)) range = Mathf.Max(0, wall.distance - .15f);
                 var dest = origin + ray.direction * range;
@@ -566,7 +570,7 @@ namespace RiftwalkerMod
             var before = b.footPosition;
             if (b.characterMotor && b.characterMotor.Motor && b.hasEffectiveAuthority)
             {
-                var offset = b.transform.position - b.footPosition;
+                var offset = ((Component)b).transform.position - b.footPosition;
                 b.characterMotor.Motor.SetPosition(dest + offset, true);
                 b.characterMotor.velocity = Vector3.zero;
             }
