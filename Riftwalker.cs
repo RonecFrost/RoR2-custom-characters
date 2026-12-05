@@ -10,13 +10,14 @@ using R2API.Networking.Interfaces;
 using EntityStates;
 using RoR2;
 using RoR2.Skills;
+using RoR2.Projectile;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
 using UnityEngine.Networking;
 
 namespace RiftwalkerMod
 {
-    [BepInPlugin("com.ronecfrost.riftwalker", "Riftwalker", "0.1.2")]
+    [BepInPlugin("com.ronecfrost.riftwalker", "Riftwalker", "0.1.3")]
     [BepInDependency(PrefabAPI.PluginGUID)]
     [BepInDependency(R2APIContentManager.PluginGUID)]
     [BepInDependency(LanguageAPI.PluginGUID)]
@@ -24,7 +25,9 @@ namespace RiftwalkerMod
     public sealed class Plugin : BaseUnityPlugin
     {
         internal static GameObject BodyPrefab;
-        internal static GameObject ImpactEffect, SlashEffect;
+        internal static GameObject ImpactEffect, SlashEffect, KnifeGhost;
+        internal static float KnifeSpeed = 65f;
+        internal static bool KnifeGravity = true;
         internal static BepInEx.Logging.ManualLogSource Log;
         internal static float MercSwingDuration => ReadMercDuration("baseDurationBeforeInterruptable", .5f);
         private static float ReadMercDuration(string name, float fallback)
@@ -42,7 +45,7 @@ namespace RiftwalkerMod
             try
             {
                 BuildSurvivor();
-                Logger.LogInfo("Riftwalker v0.1.2 registered.");
+                Logger.LogInfo("Riftwalker v0.1.3 registered.");
             }
             catch (Exception ex) { Logger.LogError(ex); }
         }
@@ -67,18 +70,18 @@ namespace RiftwalkerMod
 
             LanguageAPI.Add("RIFTWALKER_NAME", "Riftwalker");
             LanguageAPI.Add("RIFTWALKER_SUBTITLE", "The Spatial Assassin");
-            LanguageAPI.Add("RIFTWALKER_DESC", "Manipulate space to cut enemies at close to medium range. Throw shurikens to establish warp anchors, then use them to reposition or tear enemies apart.");
+            LanguageAPI.Add("RIFTWALKER_DESC", "Manipulate space to cut enemies at close to medium range. Throw kunais to establish warp anchors, then use them to reposition or tear enemies apart.");
             LanguageAPI.Add("RIFTWALKER_OUTRO", "..and so he left, space itself yielding.");
             LanguageAPI.Add("RIFTWALKER_PASSIVE", "Warp Sight");
-            LanguageAPI.Add("RIFTWALKER_PASSIVE_DESC", "See your own shuriken anchors through terrain. Aim at an anchor to select it.");
+            LanguageAPI.Add("RIFTWALKER_PASSIVE_DESC", "See your own kunai anchors through terrain. Aim near an anchor to select it.");
             var locator = BodyPrefab.GetComponent<SkillLocator>();
             locator.passiveSkill.enabled = true;
             locator.passiveSkill.skillNameToken = "RIFTWALKER_PASSIVE";
             locator.passiveSkill.skillDescriptionToken = "RIFTWALKER_PASSIVE_DESC";
             locator.passiveSkill.icon = SafeIcon("PASSIVE", locator.passiveSkill.icon);
-            AddSkill(locator.primary, typeof(SlashState), "PRIMARY", "Rift Slash", "Agile. Cut space at your aim point for 150% damage within 20m.", 1, 0f, false, "Weapon");
-            AddSkill(locator.secondary, typeof(ThrowState), "SECONDARY", "Warp Shuriken", "Agile. Throw an anchor for 250% damage. Holds four charges. Older anchors are replaced at capacity.", 4, 4f, true, "Weapon");
-            AddSkill(locator.utility, typeof(StepState), "UTILITY", "Rift Step", "Agile. Warp 15m toward your aim, or consume a selected anchor to warp to it. Strike attached enemies for 400% damage. Separate 4s and 0.5s cooldowns.", 1, 4f, true, "Body", true);
+            AddSkill(locator.primary, typeof(SlashState), "PRIMARY", "Rift Slash", "Agile. Cut space at your aim point for 150% damage within 20m.", 1, .1f, false, "Weapon");
+            AddSkill(locator.secondary, typeof(ThrowState), "SECONDARY", "Warp Kunai", "Agile. Throw an anchor for 250% damage. Holds four charges. Older anchors are replaced at capacity.", 4, 4f, true, "Weapon");
+            AddSkill(locator.utility, typeof(StepState), "UTILITY", "Rift Step", "Agile. Warp 15m toward your aim, or consume a selected anchor to warp to it. Strike attached enemies for 400% damage. Separate 4s and 0.5s cooldowns.", 1, 4f, true, "Weapon", true);
             AddSkill(locator.special, typeof(BlindState), "SPECIAL", "Blind Warp", "Rupture all embedded enemy anchors for 800% damage each. Terrain anchors are preserved.", 1, 16f, true, "Weapon");
 
             Log.LogInfo("Riftwalker: skill families ready.");
@@ -108,6 +111,21 @@ namespace RiftwalkerMod
             ContentAddition.AddSurvivorDef(survivor);
             Log.LogInfo("Riftwalker: body and survivor submitted to content catalog.");
 
+            try
+            {
+                var knife = Addressables.LoadAssetAsync<GameObject>("RoR2/Base/Bandit2/Bandit2ShivProjectile.prefab").WaitForCompletion();
+                if (knife)
+                {
+                    var pc = knife.GetComponent<ProjectileController>();
+                    if (pc) KnifeGhost = pc.ghostPrefab;
+                    var simple = knife.GetComponent<ProjectileSimple>();
+                    if (simple && simple.desiredForwardSpeed > 1f) KnifeSpeed = simple.desiredForwardSpeed;
+                    var rb = knife.GetComponent<Rigidbody>();
+                    if (rb) KnifeGravity = rb.useGravity;
+                    Log.LogInfo("Riftwalker kunai: Bandit ghost=" + (bool)KnifeGhost + ", speed=" + KnifeSpeed + ", gravity=" + KnifeGravity);
+                }
+            }
+            catch (Exception e) { Log.LogWarning("Riftwalker kunai asset: " + e); }
             // Use a stock impact effect if available. The prototype requires no asset bundle.
             try { ImpactEffect = Addressables.LoadAssetAsync<GameObject>("RoR2/Base/Merc/OmniImpactVFXSlashMerc.prefab").WaitForCompletion(); }
             catch { ImpactEffect = null; }
@@ -147,8 +165,7 @@ namespace RiftwalkerMod
             def.icon = SafeIcon(key, slot.skillFamily.variants[0].skillDef.icon);
             def.activationState = new SerializableEntityStateType(state);
             // Reuse the original skill slot state machine instead of adding network components.
-            var stockMachine = slot.skillFamily.variants[0].skillDef.activationStateMachineName;
-            def.activationStateMachineName = string.IsNullOrEmpty(stockMachine) ? machine : stockMachine;
+            def.activationStateMachineName = machine;
             Log.LogInfo("Riftwalker: " + title + " uses " + def.activationStateMachineName);
             def.baseMaxStock = stock; def.baseRechargeInterval = cooldown;
             def.beginSkillCooldownOnSkillEnd = false;
@@ -168,7 +185,7 @@ namespace RiftwalkerMod
 
     public abstract class RiftState : BaseSkillState
     {
-        protected AnchorController Controller => GetComponent<AnchorController>();
+        protected AnchorController Controller => characterBody ? characterBody.GetComponent<AnchorController>() : GetComponent<AnchorController>();
         protected abstract float Duration { get; }
         public override void FixedUpdate()
         {
@@ -180,20 +197,19 @@ namespace RiftwalkerMod
 
     public sealed class SlashState : RiftState
     {
-        protected override float Duration => Plugin.MercSwingDuration / Mathf.Max(.1f, attackSpeedStat);
+        protected override float Duration => Mathf.Max(.12f, Plugin.MercSwingDuration / Mathf.Max(.1f, attackSpeedStat));
         private bool fired;
-        public override InterruptPriority GetMinimumInterruptPriority() => InterruptPriority.Skill;
+        public override InterruptPriority GetMinimumInterruptPriority() => InterruptPriority.PrioritySkill;
         public override void OnEnter()
         {
             base.OnEnter();
             int swing = Controller ? Controller.NextSwing() : 1;
-            PlayAnimation("Gesture, Override", "GroundLight" + swing, "GroundLight.playbackRate", Duration);
-            Util.PlaySound("Play_merc_sword_swing", gameObject);
+            PlayCrossfade("FullBody, Override", "GroundLight" + swing, "GroundLight.playbackRate", Duration, .05f);
             if (characterBody) characterBody.SetAimTimer(Duration + .1f);
         }
         public override void FixedUpdate()
         {
-            if (!fired && fixedAge >= Duration * .18f)
+            if (!fired && fixedAge >= Duration * .12f)
             {
                 fired = true;
                 if (NetworkServer.active && Controller) Controller.Slash(GetAimRay());
@@ -208,7 +224,7 @@ namespace RiftwalkerMod
         {
             base.OnEnter();
             if (NetworkServer.active && Controller) Controller.Throw(GetAimRay());
-            Util.PlaySound("Play_merc_sword_swing", gameObject);
+
         }
     }
     public sealed class StepState : RiftState
@@ -234,7 +250,7 @@ namespace RiftwalkerMod
     {
         internal sealed class Anchor
         {
-            public Vector3 Position, Direction, Normal = Vector3.up, Offset;
+            public Vector3 Position, Direction, Velocity, Normal = Vector3.up, Offset;
             public CharacterBody Target;
             public float Distance;
             public bool Flying, WasAttached;
@@ -242,7 +258,8 @@ namespace RiftwalkerMod
         private readonly List<Anchor> anchors = new List<Anchor>();
         private CharacterBody body;
         private NetworkIdentity identity;
-        private float stepTimer, anchorTimer, syncTimer;
+        private float stepTimer, anchorTimer, syncTimer, nextSlash;
+        private bool tickWarned;
         private int stepCharges = 1;
         private int swingIndex;
         private readonly List<GameObject> visuals = new List<GameObject>();
@@ -310,11 +327,13 @@ namespace RiftwalkerMod
 
         private void Impact(Vector3 pos)
         {
-            if (Plugin.ImpactEffect) EffectManager.SpawnEffect(Plugin.ImpactEffect, new EffectData { origin = pos, scale = 2f }, true);
+            try { if (Plugin.ImpactEffect) EffectManager.SpawnEffect(Plugin.ImpactEffect, new EffectData { origin = pos, scale = 2f }, true); } catch (Exception e) { Plugin.Log.LogWarning("Impact effect: " + e.Message); }
         }
 
         public void Slash(Ray ray)
         {
+            if (Time.fixedTime < nextSlash) return;
+            nextSlash = Time.fixedTime + Mathf.Max(.10f, Plugin.MercSwingDuration / Mathf.Max(.1f, body.attackSpeed) - Time.fixedDeltaTime);
             var pos = ray.GetPoint(20f);
             if (Trace(ray.origin, ray.direction, 20f, out var hit, out _)) pos = hit.point;
             var found = new HashSet<HealthComponent>();
@@ -327,22 +346,25 @@ namespace RiftwalkerMod
                 if (Physics.Linecast(ray.origin, hb.transform.position, WorldMask, QueryTriggerInteraction.Ignore)) continue;
                 Damage(target, 1.5f, hb.transform.position);
             }
-            if (Plugin.SlashEffect)
-                EffectManager.SpawnEffect(Plugin.SlashEffect, new EffectData { origin = pos, rotation = Util.QuaternionSafeLookRotation(ray.direction), scale = 1.5f }, true);
-            else Impact(pos);
+            try { if (Plugin.SlashEffect) EffectManager.SpawnEffect(Plugin.SlashEffect, new EffectData { origin = pos, rotation = Util.QuaternionSafeLookRotation(ray.direction), scale = 1.5f }, true); else Impact(pos); } catch (Exception e) { Plugin.Log.LogWarning("Slash VFX: " + e.Message); }
         }
 
         public void Throw(Ray ray)
         {
             while (anchors.Count >= Capacity) anchors.RemoveAt(0);
-            anchors.Add(new Anchor { Position = ray.origin, Direction = ray.direction.normalized, Flying = true });
-            Plugin.Log.LogInfo("Warp Shuriken fired; anchors: " + anchors.Count + "/" + Capacity);
+            anchors.Add(new Anchor { Position = ray.origin + ray.direction.normalized * .25f, Direction = ray.direction.normalized, Velocity = ray.direction.normalized * Plugin.KnifeSpeed, Flying = true });
+            Plugin.Log.LogInfo("Warp Kunai fired; anchors: " + anchors.Count + "/" + Capacity);
             Sync();
         }
 
         private void FixedUpdate()
         {
             if (!NetworkServer.active || !body || !body.healthComponent || !body.healthComponent.alive) return;
+            try { TickAnchors(); }
+            catch (Exception e) { if (!tickWarned) { tickWarned = true; Plugin.Log.LogError("Riftwalker anchor tick: " + e); } }
+        }
+        private void TickAnchors()
+        {
             float dt = Time.fixedDeltaTime;
             anchorTimer = Mathf.Max(0, anchorTimer - dt);
             int maxCharges = Mathf.Max(1, body.skillLocator.utility.maxStock);
@@ -358,7 +380,11 @@ namespace RiftwalkerMod
                 var a = anchors[i];
                 if (a.Flying)
                 {
-                    float step = Mathf.Min(120f * dt, 150f - a.Distance);
+                    if (Plugin.KnifeGravity) a.Velocity += Physics.gravity * dt;
+                    var delta = a.Velocity * dt;
+                    float step = Mathf.Min(delta.magnitude, 150f - a.Distance);
+                    if (step <= .0001f) { anchors.RemoveAt(i); continue; }
+                    a.Direction = delta.normalized;
                     if (Trace(a.Position, a.Direction, step, out var hit, out var target))
                     {
                         a.Position = hit.point; a.Normal = hit.normal; a.Flying = false;
@@ -397,7 +423,7 @@ namespace RiftwalkerMod
 
         private static int Select(Ray ray, Vector3[] positions, bool[] flying)
         {
-            int index = -1; float best = Mathf.Cos(5f * Mathf.Deg2Rad); float distance = float.MaxValue;
+            int index = -1; float best = Mathf.Cos(10f * Mathf.Deg2Rad); float distance = float.MaxValue;
             for (int i = 0; i < positions.Length; i++)
             {
                 if (flying[i]) continue;
@@ -409,6 +435,17 @@ namespace RiftwalkerMod
             return index;
         }
 
+        private Camera PlayerCamera()
+        {
+            foreach (var rig in CameraRigController.readOnlyInstancesList)
+                if (rig && rig.target == gameObject && rig.sceneCam) return rig.sceneCam;
+            return null;
+        }
+        private Ray SelectionRay(Ray fallback)
+        {
+            var camera = PlayerCamera();
+            return camera ? camera.ViewportPointToRay(new Vector3(.5f,.5f,0)) : fallback;
+        }
         private void Snapshot(out Vector3[] positions, out bool[] flying)
         {
             positions = new Vector3[anchors.Count]; flying = new bool[anchors.Count];
@@ -424,7 +461,8 @@ namespace RiftwalkerMod
         public void Step(Ray ray)
         {
             Snapshot(out var pos, out var flying);
-            int selected = Select(ray, pos, flying);
+            int selected = Select(SelectionRay(ray), pos, flying);
+            Plugin.Log.LogInfo("Rift Step activation; selected=" + selected + ", charges=" + stepCharges);
             if (selected >= 0)
             {
                 if (anchorTimer > 0) return;
@@ -450,8 +488,9 @@ namespace RiftwalkerMod
             {
                 if (stepCharges <= 0) return;
                 var origin = body.footPosition;
+                if (ray.direction.sqrMagnitude < .01f) ray.direction = body.transform.forward;
                 float range = 15f * Mathf.Max(.1f, body.moveSpeed / 7f);
-                if (Physics.SphereCast(origin + Vector3.up, .45f, ray.direction, out var wall, range, WorldMask, QueryTriggerInteraction.Ignore)) range = Mathf.Max(0, wall.distance - .25f);
+                if (Physics.SphereCast(origin + Vector3.up * 1.1f, .3f, ray.direction, out var wall, range, WorldMask, QueryTriggerInteraction.Ignore)) range = Mathf.Max(0, wall.distance - .15f);
                 var dest = origin + ray.direction * range;
                 while (range > .25f && !Safe(dest)) { range -= .5f; dest = origin + ray.direction * range; }
                 if (range <= .25f || !Safe(dest)) return;
@@ -464,12 +503,11 @@ namespace RiftwalkerMod
         private void Warp(Vector3 dest)
         {
             body.AddTimedBuff(RoR2Content.Buffs.HiddenInvincibility, .3f);
-            Impact(body.corePosition);
             TeleportHelper.TeleportBody(body, dest);
             if (body.characterMotor) body.characterMotor.velocity = Vector3.zero;
             if (identity && identity.netId.Value != 0 && NetworkServer.connections.Count > 0) new WarpSync(identity.netId, dest).Send(NetworkDestination.Clients);
             Plugin.Log.LogInfo("Rift Step teleported to " + dest);
-            Impact(dest + Vector3.up);
+            try { Impact(dest + Vector3.up); } catch (Exception e) { Plugin.Log.LogWarning("Warp effect: " + e.Message); }
         }
 
         public void Blind()
@@ -491,7 +529,7 @@ namespace RiftwalkerMod
         {
             Snapshot(out var positions, out var flying);
             Receive(positions, flying, stepTimer, anchorTimer, stepCharges);
-            if (identity && identity.netId.Value != 0 && NetworkServer.connections.Count > 0) new AnchorSync(identity.netId, positions, flying, stepTimer, anchorTimer, stepCharges).Send(NetworkDestination.Clients);
+            try { if (identity && identity.netId.Value != 0 && NetworkServer.connections.Count > 0) new AnchorSync(identity.netId, positions, flying, stepTimer, anchorTimer, stepCharges).Send(NetworkDestination.Clients); } catch (Exception e) { if (!tickWarned) { tickWarned=true; Plugin.Log.LogWarning("Anchor network sync: "+e); } }
         }
 
         internal void Receive(Vector3[] positions, bool[] flying, float step, float anchor, int charges)
@@ -509,14 +547,32 @@ namespace RiftwalkerMod
             for (int i=0;i<p.Length;i++)
             {
                 if (!visuals[i]) continue;
+                var motion = p[i] - visuals[i].transform.position;
                 visuals[i].transform.position = p[i];
-                visuals[i].transform.rotation = Quaternion.Euler(35f, Time.time * (f[i] ? 1200f : 90f), Time.time * 260f);
+                if (f[i] && motion.sqrMagnitude > .0001f) visuals[i].transform.rotation = Util.QuaternionSafeLookRotation(motion);
             }
         }
         private void OnDestroy() { ClearVisuals(); }
         private void ClearVisuals() { foreach(var v in visuals) if(v) Destroy(v); visuals.Clear(); }
         private static GameObject CreateVisual()
         {
+            if (Plugin.KnifeGhost)
+            {
+                var root = new GameObject("Riftwalker Bandit Kunai");
+                foreach (var mf in Plugin.KnifeGhost.GetComponentsInChildren<MeshFilter>(true))
+                {
+                    var mr = mf.GetComponent<MeshRenderer>();
+                    if (!mr || !mf.sharedMesh) continue;
+                    var child = new GameObject(mf.name); child.transform.SetParent(root.transform,false);
+                    child.transform.localPosition = Plugin.KnifeGhost.transform.InverseTransformPoint(mf.transform.position);
+                    child.transform.localRotation = Quaternion.Inverse(Plugin.KnifeGhost.transform.rotation) * mf.transform.rotation;
+                    child.transform.localScale = mf.transform.lossyScale;
+                    child.AddComponent<MeshFilter>().sharedMesh = mf.sharedMesh;
+                    child.AddComponent<MeshRenderer>().sharedMaterials = mr.sharedMaterials;
+                }
+                if (root.transform.childCount > 0) return root;
+                Destroy(root);
+            }
             if (!starMesh)
             {
                 starMesh = new Mesh { name = "RiftwalkerShurikenMesh" };
@@ -549,27 +605,34 @@ namespace RiftwalkerMod
         private void OnGUI()
         {
             if (!body || !body.hasEffectiveAuthority || !body.isPlayerControlled || !body.inputBank || !body.healthComponent || !body.healthComponent.alive) return;
-            Camera cam = null;
-            foreach (var rig in CameraRigController.readOnlyInstancesList)
-                if (rig && rig.target == gameObject && rig.sceneCam) { cam = rig.sceneCam; break; }
+            Camera cam = PlayerCamera();
             if (!cam) cam = Camera.main;
             if (!cam) return;
             var ray = new Ray(body.inputBank.aimOrigin, body.inputBank.aimDirection);
             Vector3[] pList = remotePositions; bool[] fList = remoteFlying;
             if (NetworkServer.active) Snapshot(out pList,out fList);
-            int selected = Select(ray, pList, fList);
+            int selected = Select(SelectionRay(ray), pList, fList);
             var previous = GUI.color;
             for (int i = 0; i < pList.Length; i++)
             {
                 var p = cam.WorldToScreenPoint(pList[i]);
                 if (p.z <= 0) continue;
-                float size = i == selected ? 16 : (fList[i] ? 6 : 10);
+                float size = i == selected ? 24 : (fList[i] ? 6 : 11);
                 GUI.color = i == selected ? Color.white : new Color(.7f,.4f,1f,.95f);
                 GUI.DrawTexture(new Rect(p.x-size/2, Screen.height-p.y-size/2,size,size), Texture2D.whiteTexture);
             }
             GUI.color = Color.white;
             GUI.Label(new Rect(Screen.width/2f-170,Screen.height-160,340,25), $"Warp anchors: {pList.Length}/{Capacity} | Step: {remoteCharges} ({remoteStep:0.0}s)");
-            if (selected >= 0) GUI.Label(new Rect(Screen.width/2f-60,Screen.height/2f+25,200,25), remoteAnchor > 0 ? "Anchor recharging" : "Anchor selected");
+            if (selected >= 0)
+            {
+                GUI.color = remoteAnchor > 0 ? new Color(.75f,.4f,.9f,.6f) : new Color(.9f,.45f,1f,1f);
+                float cx=Screen.width*.5f, cy=Screen.height*.5f;
+                GUI.DrawTexture(new Rect(cx-22,cy-1,12,2),Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(cx+10,cy-1,12,2),Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(cx-1,cy-22,2,12),Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(cx-1,cy+10,2,12),Texture2D.whiteTexture);
+                GUI.Label(new Rect(cx-60,cy+25,200,25), remoteAnchor > 0 ? "Anchor recharging" : "Anchor selected");
+            }
             GUI.color = previous;
         }
     }
