@@ -69,7 +69,7 @@ namespace RiftwalkerMod
             AddSkill(locator.special, typeof(BlindState), "SPECIAL", "Blind Warp", "Rupture all embedded enemy anchors for 800% damage each. Terrain anchors are preserved.", 1, 16f, true, "Weapon");
 
             var survivor = Instantiate(originalDef);
-            survivor.name = "RonecRiftwalkerSurvivor";
+            ((ScriptableObject)survivor).name = "RonecRiftwalkerSurvivor";
             survivor.cachedName = "RonecRiftwalker";
             survivor.bodyPrefab = BodyPrefab;
             survivor.displayNameToken = "RIFTWALKER_NAME";
@@ -91,7 +91,7 @@ namespace RiftwalkerMod
             LanguageAPI.Add(token, title);
             LanguageAPI.Add(token + "_DESC", desc);
             var def = ScriptableObject.CreateInstance<SkillDef>();
-            def.name = token; def.skillName = token; def.skillNameToken = token;
+            ((ScriptableObject)def).name = token; def.skillName = token; def.skillNameToken = token;
             def.skillDescriptionToken = token + "_DESC";
             def.icon = slot.skillFamily.variants[0].skillDef.icon;
             def.activationState = new SerializableEntityStateType(state);
@@ -105,7 +105,7 @@ namespace RiftwalkerMod
             def.interruptPriority = InterruptPriority.Skill;
             ContentAddition.AddSkillDef(def);
             var family = ScriptableObject.CreateInstance<SkillFamily>();
-            family.name = token + "_FAMILY";
+            ((ScriptableObject)family).name = token + "_FAMILY";
             family.variants = new[] { new SkillFamily.Variant { skillDef = def } };
             ContentAddition.AddSkillFamily(family);
             typeof(GenericSkill).GetField("_skillFamily", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public).SetValue(slot, family);
@@ -168,7 +168,7 @@ namespace RiftwalkerMod
             public Vector3 Position, Direction, Normal = Vector3.up, Offset;
             public CharacterBody Target;
             public float Distance;
-            public bool Flying;
+            public bool Flying, WasAttached;
         }
         private readonly List<Anchor> anchors = new List<Anchor>();
         private CharacterBody body;
@@ -280,7 +280,7 @@ namespace RiftwalkerMod
                         a.Position = hit.point; a.Normal = hit.normal; a.Flying = false;
                         if (target)
                         {
-                            a.Target = target; a.Offset = a.Position - target.corePosition;
+                            a.Target = target; a.WasAttached = true; a.Offset = a.Position - target.corePosition;
                             Damage(target, 2.5f, a.Position);
                         }
                         Impact(a.Position);
@@ -291,9 +291,9 @@ namespace RiftwalkerMod
                         if (a.Distance >= 149.99f) { anchors.RemoveAt(i); continue; }
                     }
                 }
-                else if (a.Target)
+                else if (a.WasAttached)
                 {
-                    a.Position = a.Target.corePosition + a.Offset;
+                    if (a.Target) a.Position = a.Target.corePosition + a.Offset;
                     if (!Enemy(a.Target)) Drop(a);
                 }
             }
@@ -303,7 +303,7 @@ namespace RiftwalkerMod
 
         private void Drop(Anchor a)
         {
-            a.Target = null;
+            a.Target = null; a.WasAttached = false;
             if (Physics.Raycast(a.Position, Vector3.down, out var ground, 300f, WorldMask, QueryTriggerInteraction.Ignore))
             { a.Position = ground.point; a.Normal = ground.normal; }
             else { a.Normal = Vector3.up; }
@@ -379,7 +379,7 @@ namespace RiftwalkerMod
         {
             body.AddTimedBuff(RoR2Content.Buffs.HiddenInvincibility, .3f);
             Impact(body.corePosition);
-            TeleportHelper.TeleportBody(body, dest);
+            TeleportHelper.TeleportBody(body, dest, true, false);
             if (body.characterMotor) body.characterMotor.velocity = Vector3.zero;
             new WarpSync(identity.netId, dest).Send(NetworkDestination.Clients);
             Impact(dest + Vector3.up);
@@ -472,7 +472,7 @@ namespace RiftwalkerMod
             if (!obj) return;
             var b=obj.GetComponent<CharacterBody>();
             if (b && b.hasEffectiveAuthority) {
-                TeleportHelper.TeleportBody(b,dest);
+                TeleportHelper.TeleportBody(b,dest,true,false);
                 if (b.characterMotor) b.characterMotor.velocity=Vector3.zero;
             }
         }
