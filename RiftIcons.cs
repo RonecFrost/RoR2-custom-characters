@@ -42,12 +42,12 @@ namespace RiftwalkerMod
                 var p=new Vector2((x+.5f)/n*2-1,(y+.5f)/n*2-1);
                 float d=Shape(key,p);
                 float glow=Mathf.Exp(-d*12);
-                float stroke=1-Mathf.SmoothStep(.026f,.067f,d);
+                float stroke=1-Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.026f,.067f,d));
                 float edge=Mathf.Max(Mathf.Abs(p.x),Mathf.Abs(p.y));
                 Color bg=Color.Lerp(new Color(.055f,.025f,.12f),new Color(.20f,.075f,.34f),Mathf.Clamp01(1-p.magnitude));
                 Color col=Color.Lerp(bg,new Color(.54f,.21f,.91f),glow*.8f);
                 col=Color.Lerp(col,new Color(.94f,.82f,1),stroke);
-                float border=1-Mathf.SmoothStep(.014f,.032f,Mathf.Abs(edge-.91f));
+                float border=1-Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.014f,.032f,Mathf.Abs(edge-.91f)));
                 pixels[y*n+x]=Color.Lerp(col,new Color(.50f,.31f,.76f),border*.8f);
             }
             t.SetPixels(pixels);t.Apply(false,true);
