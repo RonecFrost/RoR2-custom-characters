@@ -50,8 +50,8 @@ namespace RiftwalkerMod
                 float border=1-Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.014f,.032f,Mathf.Abs(edge-.91f)));
                 pixels[y*n+x]=Color.Lerp(col,new Color(.50f,.31f,.76f),border*.8f);
             }
-            t.SetPixels(pixels);t.Apply(false,true);
-            return Sprite.Create(t,new Rect(0,0,n,n),new Vector2(.5f,.5f),100f);
+            t.SetPixels(pixels);t.Apply(false,false);
+            return Sprite.Create(t,new Rect(0,0,n,n),new Vector2(.5f,.5f),100f,0,SpriteMeshType.FullRect);
         }
     }
 }
