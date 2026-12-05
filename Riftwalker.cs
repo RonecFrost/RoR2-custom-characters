@@ -16,7 +16,7 @@ using UnityEngine.Networking;
 
 namespace RiftwalkerMod
 {
-    [BepInPlugin("com.ronecfrost.riftwalker", "Riftwalker", "0.1.1")]
+    [BepInPlugin("com.ronecfrost.riftwalker", "Riftwalker", "0.1.2")]
     [BepInDependency(PrefabAPI.PluginGUID)]
     [BepInDependency(R2APIContentManager.PluginGUID)]
     [BepInDependency(LanguageAPI.PluginGUID)]
@@ -42,7 +42,7 @@ namespace RiftwalkerMod
             try
             {
                 BuildSurvivor();
-                Logger.LogInfo("Riftwalker v0.1.1 registered.");
+                Logger.LogInfo("Riftwalker v0.1.2 registered.");
             }
             catch (Exception ex) { Logger.LogError(ex); }
         }
@@ -63,7 +63,7 @@ namespace RiftwalkerMod
             body.baseAttackSpeed = 1f; body.baseCrit = 1f;
             body.baseJumpCount = 1;
             BodyPrefab.AddComponent<AnchorController>();
-            AddMachine("RiftThrow"); AddMachine("RiftStep"); AddMachine("RiftBlind");
+            Log.LogInfo("Riftwalker: body cloned; retaining stock Mercenary state machines.");
 
             LanguageAPI.Add("RIFTWALKER_NAME", "Riftwalker");
             LanguageAPI.Add("RIFTWALKER_SUBTITLE", "The Spatial Assassin");
@@ -75,12 +75,13 @@ namespace RiftwalkerMod
             locator.passiveSkill.enabled = true;
             locator.passiveSkill.skillNameToken = "RIFTWALKER_PASSIVE";
             locator.passiveSkill.skillDescriptionToken = "RIFTWALKER_PASSIVE_DESC";
-            locator.passiveSkill.icon = RiftIcons.Make("PASSIVE");
+            locator.passiveSkill.icon = SafeIcon("PASSIVE", locator.passiveSkill.icon);
             AddSkill(locator.primary, typeof(SlashState), "PRIMARY", "Rift Slash", "Agile. Cut space at your aim point for 150% damage within 20m.", 1, 0f, false, "Weapon");
-            AddSkill(locator.secondary, typeof(ThrowState), "SECONDARY", "Warp Shuriken", "Agile. Throw an anchor for 250% damage. Holds four charges. Older anchors are replaced at capacity.", 4, 4f, true, "RiftThrow");
-            AddSkill(locator.utility, typeof(StepState), "UTILITY", "Rift Step", "Agile. Warp 15m toward your aim, or consume a selected anchor to warp to it. Strike attached enemies for 400% damage. Separate 4s and 0.5s cooldowns.", 1, 4f, true, "RiftStep", true);
-            AddSkill(locator.special, typeof(BlindState), "SPECIAL", "Blind Warp", "Rupture all embedded enemy anchors for 800% damage each. Terrain anchors are preserved.", 1, 16f, true, "RiftBlind");
+            AddSkill(locator.secondary, typeof(ThrowState), "SECONDARY", "Warp Shuriken", "Agile. Throw an anchor for 250% damage. Holds four charges. Older anchors are replaced at capacity.", 4, 4f, true, "Weapon");
+            AddSkill(locator.utility, typeof(StepState), "UTILITY", "Rift Step", "Agile. Warp 15m toward your aim, or consume a selected anchor to warp to it. Strike attached enemies for 400% damage. Separate 4s and 0.5s cooldowns.", 1, 4f, true, "Body", true);
+            AddSkill(locator.special, typeof(BlindState), "SPECIAL", "Blind Warp", "Rupture all embedded enemy anchors for 800% damage each. Terrain anchors are preserved.", 1, 16f, true, "Weapon");
 
+            Log.LogInfo("Riftwalker: skill families ready.");
             var survivor = Instantiate(originalDef);
             ((ScriptableObject)survivor).name = "RonecRiftwalkerSurvivor";
             survivor.cachedName = "RonecRiftwalker";
@@ -89,8 +90,23 @@ namespace RiftwalkerMod
             survivor.descriptionToken = "RIFTWALKER_DESC";
             survivor.outroFlavorToken = "RIFTWALKER_OUTRO";
             survivor.unlockableDef = null;
+            survivor.desiredSortPosition = 10000f;
+            survivor.hidden = false;
+            // Optional cosmetics must not prevent survivor registration.
+            try
+            {
+                BodyPrefab.AddComponent<RiftPalette>();
+                if (originalDef.displayPrefab)
+                {
+                    var display = PrefabAPI.InstantiateClone(originalDef.displayPrefab, "RiftwalkerDisplay", false);
+                    display.AddComponent<RiftPalette>();
+                    survivor.displayPrefab = display;
+                }
+            }
+            catch (Exception e) { Log.LogWarning("Riftwalker cosmetic setup failed: " + e); }
             ContentAddition.AddBody(BodyPrefab);
             ContentAddition.AddSurvivorDef(survivor);
+            Log.LogInfo("Riftwalker: body and survivor submitted to content catalog.");
 
             // Use a stock impact effect if available. The prototype requires no asset bundle.
             try { ImpactEffect = Addressables.LoadAssetAsync<GameObject>("RoR2/Base/Merc/OmniImpactVFXSlashMerc.prefab").WaitForCompletion(); }
@@ -109,16 +125,14 @@ namespace RiftwalkerMod
             }
         }
 
-        private static void AddMachine(string name)
+        private static Sprite SafeIcon(string key, Sprite fallback)
         {
-            var machine = BodyPrefab.AddComponent<EntityStateMachine>();
-            machine.customName = name;
-            machine.initialStateType = new SerializableEntityStateType(typeof(Idle));
-            machine.mainStateType = new SerializableEntityStateType(typeof(Idle));
-            var nsm = BodyPrefab.GetComponent<NetworkStateMachine>();
-            nsm.stateMachines = nsm.stateMachines.Concat(new[] { machine }).ToArray();
-            var death = BodyPrefab.GetComponent<CharacterDeathBehavior>();
-            if (death) death.idleStateMachine = (death.idleStateMachine ?? Array.Empty<EntityStateMachine>()).Concat(new[] { machine }).ToArray();
+            try
+            {
+                var icon = RiftIcons.Make(key);
+                return icon ? icon : fallback;
+            }
+            catch (Exception e) { Log.LogWarning("Riftwalker icon " + key + ": " + e); return fallback; }
         }
 
         private static void AddSkill(GenericSkill slot, Type state, string key, string title, string desc, int stock, float cooldown, bool press, string machine, bool manual = false)
@@ -130,9 +144,12 @@ namespace RiftwalkerMod
             var def = ScriptableObject.CreateInstance<SkillDef>();
             ((ScriptableObject)def).name = token; def.skillName = token; def.skillNameToken = token;
             def.skillDescriptionToken = token + "_DESC";
-            def.icon = RiftIcons.Make(key);
+            def.icon = SafeIcon(key, slot.skillFamily.variants[0].skillDef.icon);
             def.activationState = new SerializableEntityStateType(state);
-            def.activationStateMachineName = machine;
+            // Reuse the original skill slot state machine instead of adding network components.
+            var stockMachine = slot.skillFamily.variants[0].skillDef.activationStateMachineName;
+            def.activationStateMachineName = string.IsNullOrEmpty(stockMachine) ? machine : stockMachine;
+            Log.LogInfo("Riftwalker: " + title + " uses " + def.activationStateMachineName);
             def.baseMaxStock = stock; def.baseRechargeInterval = cooldown;
             def.beginSkillCooldownOnSkillEnd = false;
             def.cancelSprintingOnActivation = false; def.canceledFromSprinting = false;
@@ -158,13 +175,14 @@ namespace RiftwalkerMod
             base.FixedUpdate();
             if (isAuthority && fixedAge >= Duration) outer.SetNextStateToMain();
         }
-        public override InterruptPriority GetMinimumInterruptPriority() => InterruptPriority.Skill;
+        public override InterruptPriority GetMinimumInterruptPriority() => InterruptPriority.PrioritySkill;
     }
 
     public sealed class SlashState : RiftState
     {
         protected override float Duration => Plugin.MercSwingDuration / Mathf.Max(.1f, attackSpeedStat);
         private bool fired;
+        public override InterruptPriority GetMinimumInterruptPriority() => InterruptPriority.Skill;
         public override void OnEnter()
         {
             base.OnEnter();
