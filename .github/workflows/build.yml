@@ -4,7 +4,7 @@ on:
     branches: [main]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -13,6 +13,13 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      - name: Read version
+        id: version
+        shell: bash
+        run: |
+          version=$(python3 -c 'import xml.etree.ElementTree as E; print(E.parse("Riftwalker.csproj").findtext(".//Version"))')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "number=$version" >> "$GITHUB_OUTPUT"
       - name: Restore
         run: dotnet restore Riftwalker.csproj --source https://api.nuget.org/v3/index.json --source https://nuget.bepinex.dev/v3/index.json
       - name: Compile
@@ -38,6 +45,15 @@ jobs:
           Prototype only: no Rift Gate, custom visual death warp, or polished VFX.
           EOF
           python3 - <<'PY'
+          import json,xml.etree.ElementTree as ET
+          version=ET.parse('Riftwalker.csproj').findtext('.//Version')
+          with open('package/manifest.json') as f: manifest=json.load(f)
+          manifest['version_number']=version
+          with open('package/manifest.json','w') as f: json.dump(manifest,f,indent=2)
+          with open('package/README.md') as f: readme=f.read()
+          with open('package/README.md','w') as f: f.write(readme.replace('v0.1.0', 'v'+version))
+          PY
+          python3 - <<'PY'
           import struct,zlib,math
           def chunk(t,d): return struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)&0xffffffff)
           n=256
@@ -58,6 +74,21 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: Riftwalker-0.1.0
+          name: Riftwalker-${{ steps.version.outputs.number }}
           path: package/
           if-no-files-found: error
+      - name: Publish versioned GitHub release
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.number }}
+        run: |
+          tag="v$VERSION"
+          archive="Riftwalker-$VERSION.zip"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; preserving previous release."
+            exit 0
+          fi
+          (cd package && zip -qr "../$archive" .)
+          gh release create "$tag" "$archive" --target "$GITHUB_SHA" --title "Riftwalker $tag" --prerelease --notes-file package/README.md
