@@ -360,8 +360,8 @@ namespace RiftwalkerMod
                 if (!hb || !hb.healthComponent || !found.Add(hb.healthComponent)) continue;
                 var target = hb.healthComponent.body;
                 if (!Enemy(target)) continue;
-                if (Physics.Linecast(ray.origin, h((Component)b).transform.position, WorldMask, QueryTriggerInteraction.Ignore)) continue;
-                Damage(target, 1.5f, h((Component)b).transform.position);
+                if (Physics.Linecast(ray.origin, ((Component)hb).transform.position, WorldMask, QueryTriggerInteraction.Ignore)) continue;
+                Damage(target, 1.5f, ((Component)hb).transform.position);
             }
             try { if (Plugin.SlashEffect) EffectManager.SpawnEffect(Plugin.SlashEffect, new EffectData { origin = pos, rotation = Util.QuaternionSafeLookRotation(ray.direction), scale = 1.5f }, true); else Impact(pos); } catch (Exception e) { Plugin.Log.LogWarning("Slash VFX: " + e.Message); }
         }
