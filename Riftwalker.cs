@@ -379,7 +379,7 @@ namespace RiftwalkerMod
         {
             body.AddTimedBuff(RoR2Content.Buffs.HiddenInvincibility, .3f);
             Impact(body.corePosition);
-            TeleportHelper.TeleportBody(body, dest, true, false);
+            TeleportHelper.TeleportBody(body, dest);
             if (body.characterMotor) body.characterMotor.velocity = Vector3.zero;
             new WarpSync(identity.netId, dest).Send(NetworkDestination.Clients);
             Impact(dest + Vector3.up);
@@ -472,7 +472,7 @@ namespace RiftwalkerMod
             if (!obj) return;
             var b=obj.GetComponent<CharacterBody>();
             if (b && b.hasEffectiveAuthority) {
-                TeleportHelper.TeleportBody(b,dest,true,false);
+                TeleportHelper.TeleportBody(b,dest);
                 if (b.characterMotor) b.characterMotor.velocity=Vector3.zero;
             }
         }
