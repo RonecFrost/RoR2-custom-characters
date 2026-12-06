@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using Path = System.IO.Path;
 using System.Linq;
 using BepInEx;
 using RoR2;
